@@ -12,8 +12,7 @@ Ortam değişkenleri:
 """
 
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
-from collections import Counter
+from datetime import date, datetime, timezone, timedelta
 import html
 import json
 import os
@@ -46,6 +45,13 @@ def file_info(filename):
     return m.group(1), f"{m.group(2)}.{m.group(3)} - {m.group(4)}.{m.group(5)}"
 
 
+def week_label(now):
+    """Çalışma gününün haftası: ("KW52", "21.12 - 27.12.2026")"""
+    year, week, _ = now.isocalendar()
+    monday = date.fromisocalendar(year, week, 1)
+    return f"KW{week:02d}", f"{monday:%d.%m} - {monday + timedelta(days=6):%d.%m.%Y}"
+
+
 def collect_problems(collector_report, release_report):
     problems = []
     if collector_report is None:
@@ -59,19 +65,19 @@ def collect_problems(collector_report, release_report):
     return problems
 
 
-def build_bodies(release_report, problems, kw, retention_weeks):
+def build_bodies(release_report, problems, kw, week_range, retention_weeks):
     rr = release_report or {}
     zip_url = rr.get("zip_url")
     downloads = sorted(rr.get("downloads", []), key=lambda d: d["brand"])
     n = len(downloads)
 
     # --- düz metin (HTML açamayan istemciler için) ---
-    t = [f"Haftalık broşürler {kw}".strip(), ""]
+    t = [f"Haftalık broşürler {kw} ({week_range})", ""]
     if zip_url:
-        t += [f"Tümünü indir (ZIP, {n} PDF):", zip_url, ""]
+        t += [f"{kw} broşürlerini indir (ZIP, {n} PDF):", zip_url, ""]
     for d in downloads:
-        _, dates = file_info(d["filename"])
-        t.append(f"{d['brand']:<10} {dates}")
+        file_kw, dates = file_info(d["filename"])
+        t.append(f"{d['brand']:<10} {file_kw or '':<5} {dates}")
     if problems:
         t += ["", "Alınamayanlar:"] + [f"- {p}" for p in problems]
     t += ["", f"Bağlantılar {retention_weeks} hafta geçerlidir."]
@@ -79,20 +85,22 @@ def build_bodies(release_report, problems, kw, retention_weeks):
 
     # --- HTML ---
     h = ['<div style="font-family:Arial,Helvetica,sans-serif;color:#1f2937;max-width:560px">']
-    h.append(f'<h2 style="margin:0 0 16px;font-size:20px">Haftalık broşürler {html.escape(kw)}</h2>')
+    h.append(f'<h2 style="margin:0 0 16px;font-size:20px">Haftalık broşürler {html.escape(kw)} '
+             f'<span style="font-weight:normal;color:#6b7280">({html.escape(week_range)})</span></h2>')
     if zip_url:
         h.append(
             f'<a href="{html.escape(zip_url)}" style="display:inline-block;background:#0f766e;'
             'color:#ffffff;text-decoration:none;font-weight:bold;font-size:16px;'
-            f'padding:14px 24px;border-radius:6px">Tümünü indir (ZIP, {n} PDF)</a>'
+            f'padding:14px 24px;border-radius:6px">{html.escape(kw)} broşürlerini indir (ZIP, {n} PDF)</a>'
         )
     if downloads:
         h.append('<table style="margin-top:24px;border-collapse:collapse;font-size:13px;color:#4b5563">')
         for d in downloads:
-            _, dates = file_info(d["filename"])
+            file_kw, dates = file_info(d["filename"])
             h.append(
                 f'<tr><td style="padding:3px 16px 3px 0"><a href="{html.escape(d["url"])}" '
                 f'style="color:#4b5563">{html.escape(d["brand"])}</a></td>'
+                f'<td style="padding:3px 16px 3px 0">{html.escape(file_kw or "")}</td>'
                 f'<td style="padding:3px 0">{html.escape(dates)}</td></tr>'
             )
         h.append("</table>")
@@ -130,14 +138,12 @@ def main():
     recipients = [a.strip() for a in report_to.split(",") if a.strip()]
 
     problems = collect_problems(collector_report, release_report)
-    downloads = (release_report or {}).get("downloads", [])
-    kws = Counter(file_info(d["filename"])[0] for d in downloads)
-    kws.pop(None, None)
-    kw = kws.most_common(1)[0][0] if kws else ""
+    kw, week_range = week_label(datetime.now(TR_TZ))
 
     prefix = "[DİKKAT] " if problems else ""
-    subject = f"{prefix}Haftalık broşürler {kw} - {datetime.now(TR_TZ).strftime('%d.%m.%Y')}"
-    text, html_body = build_bodies(release_report, problems, kw, clean_env("RETENTION_WEEKS") or "5")
+    subject = f"{prefix}Haftalık broşürler {kw} ({week_range})"
+    text, html_body = build_bodies(release_report, problems, kw, week_range,
+                                   clean_env("RETENTION_WEEKS") or "5")
 
     msg = MIMEMultipart("alternative")
     msg.attach(MIMEText(text, "plain", "utf-8"))

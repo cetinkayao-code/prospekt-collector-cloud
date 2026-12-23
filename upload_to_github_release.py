@@ -158,7 +158,11 @@ def main():
 
     today = datetime.now(timezone.utc)
     tag = f"prospekte-{today.strftime('%Y-%m-%d')}"
-    title = f"Prospektler - {today.strftime('%d-%m-%Y')}"
+    iso_year, iso_week, _ = today.isocalendar()
+    kw = f"KW{iso_week:02d}"
+    monday = datetime.fromisocalendar(iso_year, iso_week, 1)
+    sunday = monday + timedelta(days=6)
+    title = f"Prospektler {kw} ({monday:%d.%m} - {sunday:%d.%m.%Y})"
 
     brand_dirs = sorted(p for p in OUTPUT_DIR.iterdir() if p.is_dir())
     pdf_count = sum(len(list(b.glob("*.pdf"))) for b in brand_dirs)
@@ -205,7 +209,7 @@ def main():
 
     zip_url = None
     if pdf_count > 0 and upload_url_template:
-        zip_name = f"Tum_Prospektler_{today.strftime('%Y-%m-%d')}.zip"
+        zip_name = f"Prospektler_{kw}_{monday:%d-%m-%Y}_{sunday:%d-%m-%Y}.zip"
         zip_path = BASE_DIR / zip_name
         try:
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:

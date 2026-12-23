@@ -440,6 +440,24 @@ def find_current_brochure(page, brand):
     if not start:
         start, end = parse_dates(card_text)
 
+    # Discounto bazen "Aktueller ... Prospekt" kartında eski haftanın broşürünü
+    # bırakıyor (Lidl, Aralık 2026: 30.11 broşürü KW49'dan KW52'ye kadar
+    # "güncel" göründü). Kartın broşürü başlıktaki haftadan önce başlamışsa,
+    # sayfada o hafta başlayan broşürlerden en çok sayfalısını al.
+    if kw and start:
+        monday = week_monday(int(kw[2:]))
+        if start.date() < monday - timedelta(days=1):
+            alt = find_week_brochure(page, monday)
+            if not alt:
+                raise RuntimeError(
+                    f"Güncel kart eski broşürü gösteriyor ({start:%d.%m.%Y}), "
+                    f"{kw} için başka broşür bulunamadı."
+                )
+            print(f"[{brand}] Güncel kart eski ({start:%d.%m.%Y}), "
+                  f"{kw} broşürü seçildi: {alt}")
+            viewer = alt
+            start, end = parse_dates(viewer)
+
     return {
         "viewer": viewer,
         "kw": kw,
@@ -448,6 +466,42 @@ def find_current_brochure(page, brand):
         "heading": current_text,
         "card_text": card_text,
     }
+
+
+def week_monday(week_no):
+    """Başlıktaki hafta numarasının Pazartesi'si (bugüne en yakın yıl)."""
+    today = date.today()
+    year = today.isocalendar().year
+    diff = week_no - today.isocalendar().week
+    if diff > 26:
+        year -= 1
+    elif diff < -26:
+        year += 1
+    return date.fromisocalendar(year, week_no, 1)
+
+
+def find_week_brochure(page, monday):
+    """Sayfadaki tarihli broşür linklerinden o hafta (Pazar dahil) başlayanları
+    bulur, kartında en çok sayfası olanı döndürür (haftalık ana broşür)."""
+    best, best_pages = None, -1
+    links = page.locator("a[href*='/Prospekte/']")
+    for i in range(links.count()):
+        a = links.nth(i)
+        href = a.get_attribute("href") or ""
+        if not re.search(r"/Prospekte/[^/]+-\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}_\d+/?$", href):
+            continue
+        start, _ = parse_dates(href)
+        if not start or not (monday - timedelta(days=1) <= start.date() <= monday + timedelta(days=6)):
+            continue
+        try:
+            card = a.locator("xpath=ancestor::div[contains(@class,'card')][1]")
+            m = re.search(r"(\d+)\s*Seiten", card.inner_text(timeout=1000))
+            pages = int(m.group(1)) if m else 0
+        except Exception:
+            pages = 0
+        if pages > best_pages:
+            best, best_pages = urljoin(page.url, href), pages
+    return best
 
 
 def find_pdf_url(page, viewer_url):
