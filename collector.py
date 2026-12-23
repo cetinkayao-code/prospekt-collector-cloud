@@ -442,11 +442,13 @@ def find_current_brochure(page, brand):
 
     # Discounto bazen "Aktueller ... Prospekt" kartında eski haftanın broşürünü
     # bırakıyor (Lidl, Aralık 2026: 30.11 broşürü KW49'dan KW52'ye kadar
-    # "güncel" göründü). Kartın broşürü başlıktaki haftadan önce başlamışsa,
-    # sayfada o hafta başlayan broşürlerden en çok sayfalısını al.
-    if kw and start:
+    # "güncel" göründü). Kartın broşürü (URL'deki bitiş tarihine göre) başlıktaki
+    # haftadan önce bitmişse, sayfada o hafta başlayan broşürlerden en çok
+    # sayfalısını al. OBI (aylık), Bauhaus/Toom (2 haftalık) gibi süresi devam
+    # eden broşürler bundan etkilenmez.
+    if kw and end:
         monday = week_monday(int(kw[2:]))
-        if start.date() < monday - timedelta(days=1):
+        if end.date() < monday:
             alt = find_week_brochure(page, monday)
             if not alt:
                 raise RuntimeError(
