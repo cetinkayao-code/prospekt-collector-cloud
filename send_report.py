@@ -80,8 +80,9 @@ def collect_problems(collector_report, release_report):
     return problems
 
 
-def build_bodies(release_report, problems, kw, week_range, retention_weeks, covers=None):
+def build_bodies(release_report, problems, kw, week_range, retention_weeks, covers=None, repeats=None):
     covers = covers or {}
+    repeats = repeats or {}
     rr = release_report or {}
     zip_url = rr.get("zip_url")
     downloads = sorted(rr.get("downloads", []), key=lambda d: d["brand"])
@@ -93,7 +94,8 @@ def build_bodies(release_report, problems, kw, week_range, retention_weeks, cove
         t += [f"{kw} broşürlerini indir (ZIP, {n} PDF):", zip_url, ""]
     for d in downloads:
         file_kw, dates = file_info(d["filename"])
-        t.append(f"{d['brand']:<10} {file_kw or '':<5} {dates}")
+        note = f"  (aynı broşür, ilk gönderim {repeats[d['filename']]})" if d["filename"] in repeats else ""
+        t.append(f"{d['brand']:<10} {file_kw or '':<5} {dates}{note}")
     if problems:
         t += ["", "Alınamayanlar:"] + [f"- {p}" for p in problems]
     t += ["", f"Bağlantılar {retention_weeks} hafta geçerlidir."]
@@ -114,6 +116,9 @@ def build_bodies(release_report, problems, kw, week_range, retention_weeks, cove
         for d in downloads:
             file_kw, dates = file_info(d["filename"])
             cid = covers.get(d["filename"])
+            note = (f'<br><span style="font-size:12px;color:#b45309">aynı broşür, '
+                    f'ilk gönderim {html.escape(repeats[d["filename"]])}</span>'
+                    if d["filename"] in repeats else "")
             img = (f'<a href="{html.escape(d["url"])}"><img src="cid:{cid}" width="100" '
                    f'alt="{html.escape(d["brand"])} kapak" style="display:block;border:1px solid #e5e7eb"></a>'
                    if cid else "")
@@ -122,7 +127,7 @@ def build_bodies(release_report, problems, kw, week_range, retention_weeks, cove
                 f'<td style="padding:3px 16px 3px 0"><a href="{html.escape(d["url"])}" '
                 f'style="color:#4b5563">{html.escape(d["brand"])}</a></td>'
                 f'<td style="padding:3px 16px 3px 0">{html.escape(file_kw or "")}</td>'
-                f'<td style="padding:3px 0">{html.escape(dates)}</td></tr>'
+                f'<td style="padding:3px 0">{html.escape(dates)}{note}</td></tr>'
             )
         h.append("</table>")
     if problems:
@@ -172,7 +177,8 @@ def main():
             images.append((cid, data))
 
     text, html_body = build_bodies(release_report, problems, kw, week_range,
-                                   clean_env("RETENTION_WEEKS") or "5", covers)
+                                   clean_env("RETENTION_WEEKS") or "5", covers,
+                                   (collector_report or {}).get("repeats"))
 
     alt = MIMEMultipart("alternative")
     alt.attach(MIMEText(text, "plain", "utf-8"))

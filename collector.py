@@ -552,7 +552,7 @@ def find_pdf_url(page, viewer_url):
     raise RuntimeError("Viewer içinde PDF URL bulunamadı.")
 
 
-def collect_brand(page, brand, manifest):
+def collect_brand(page, brand, manifest, repeats):
     print("=" * 70)
     print(f"[{brand}] Discounto")
     print(DISCOUNTO[brand])
@@ -603,6 +603,13 @@ def collect_brand(page, brand, manifest):
     # Duplicate: manifest veya dosya
     old = manifest.get(key)
 
+    # Aynı broşür önceki bir haftada gönderildiyse (OBI aylık, Bauhaus/Toom
+    # 2 haftalık) yine gönderilir, mailde işaretlenir. Manifest ilk gönderildiği
+    # haftanın dosya adını tutar.
+    first = re.search(r"_(KW\d+)_", Path(old).name) if old else None
+    if first and first.group(1) != kw:
+        repeats[filename] = first.group(1)
+
     if old:
         old_path = Path(old)
         if is_valid_pdf(old_path):
@@ -610,7 +617,7 @@ def collect_brand(page, brand, manifest):
             return "skip"
 
     if is_valid_pdf(dest):
-        manifest[key] = str(dest)
+        manifest.setdefault(key, str(dest))
         print(f"  ZATEN VAR: {dest.name}")
         return "skip"
 
@@ -627,7 +634,7 @@ def collect_brand(page, brand, manifest):
         referer=info["viewer"],
     )
 
-    manifest[key] = str(dest)
+    manifest.setdefault(key, str(dest))
 
     print(f"  İNDİRİLDİ: {size / 1024 / 1024:.2f} MB")
     print(f"  DOSYA: {dest}")
@@ -737,6 +744,7 @@ def main():
     skipped = 0
     failed = 0
     failed_brands = []
+    repeats = {}
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=HEADLESS)
@@ -747,7 +755,7 @@ def main():
 
         for brand in BRANDS:
             try:
-                result = collect_brand(page, brand, manifest)
+                result = collect_brand(page, brand, manifest, repeats)
 
                 if result == "download":
                     downloaded += 1
@@ -781,6 +789,7 @@ def main():
         "skipped": skipped,
         "failed": failed,
         "failed_brands": failed_brands,
+        "repeats": repeats,
     }
     (BASE_DIR / "collector_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
