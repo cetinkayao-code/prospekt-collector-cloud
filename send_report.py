@@ -19,6 +19,7 @@ import os
 import re
 import smtplib
 import sys
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -45,6 +46,20 @@ def file_info(filename):
     return m.group(1), f"{m.group(2)}.{m.group(3)} - {m.group(4)}.{m.group(5)}"
 
 
+def cover_jpeg(brand, filename):
+    """PDF'in ilk sayfasından küçük kapak resmi (JPEG bayt). Olmazsa None:
+    kapak yoksa mail yine gider."""
+    try:
+        import pymupdf
+        with pymupdf.open(BASE_DIR / "FINAL_PROSPEKTE" / brand / filename) as doc:
+            page = doc[0]
+            zoom = 200 / page.rect.width  # 200 px genişlik (mailde 100 px, keskin görünsün)
+            return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("jpeg", jpg_quality=75)
+    except Exception as e:
+        print(f"Kapak resmi alınamadı ({brand}/{filename}): {type(e).__name__}: {e}")
+        return None
+
+
 def week_label(now):
     """Çalışma gününün haftası: ("KW52", "21.12 - 27.12.2026")"""
     year, week, _ = now.isocalendar()
@@ -65,7 +80,8 @@ def collect_problems(collector_report, release_report):
     return problems
 
 
-def build_bodies(release_report, problems, kw, week_range, retention_weeks):
+def build_bodies(release_report, problems, kw, week_range, retention_weeks, covers=None):
+    covers = covers or {}
     rr = release_report or {}
     zip_url = rr.get("zip_url")
     downloads = sorted(rr.get("downloads", []), key=lambda d: d["brand"])
@@ -97,8 +113,13 @@ def build_bodies(release_report, problems, kw, week_range, retention_weeks):
         h.append('<table style="margin-top:24px;border-collapse:collapse;font-size:13px;color:#4b5563">')
         for d in downloads:
             file_kw, dates = file_info(d["filename"])
+            cid = covers.get(d["filename"])
+            img = (f'<a href="{html.escape(d["url"])}"><img src="cid:{cid}" width="100" '
+                   f'alt="{html.escape(d["brand"])} kapak" style="display:block;border:1px solid #e5e7eb"></a>'
+                   if cid else "")
             h.append(
-                f'<tr><td style="padding:3px 16px 3px 0"><a href="{html.escape(d["url"])}" '
+                f'<tr><td style="padding:6px 16px 6px 0">{img}</td>'
+                f'<td style="padding:3px 16px 3px 0"><a href="{html.escape(d["url"])}" '
                 f'style="color:#4b5563">{html.escape(d["brand"])}</a></td>'
                 f'<td style="padding:3px 16px 3px 0">{html.escape(file_kw or "")}</td>'
                 f'<td style="padding:3px 0">{html.escape(dates)}</td></tr>'
@@ -142,12 +163,27 @@ def main():
 
     prefix = "[DİKKAT] " if problems else ""
     subject = f"{prefix}Haftalık broşürler {kw} ({week_range})"
-    text, html_body = build_bodies(release_report, problems, kw, week_range,
-                                   clean_env("RETENTION_WEEKS") or "5")
+    covers, images = {}, []
+    for i, d in enumerate((release_report or {}).get("downloads", [])):
+        data = cover_jpeg(d["brand"], d["filename"])
+        if data:
+            cid = f"kapak{i}"
+            covers[d["filename"]] = cid
+            images.append((cid, data))
 
-    msg = MIMEMultipart("alternative")
-    msg.attach(MIMEText(text, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    text, html_body = build_bodies(release_report, problems, kw, week_range,
+                                   clean_env("RETENTION_WEEKS") or "5", covers)
+
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(text, "plain", "utf-8"))
+    alt.attach(MIMEText(html_body, "html", "utf-8"))
+    msg = MIMEMultipart("related")
+    msg.attach(alt)
+    for cid, data in images:
+        part = MIMEImage(data, "jpeg")
+        part.add_header("Content-ID", f"<{cid}>")
+        part.add_header("Content-Disposition", "inline", filename=f"{cid}.jpg")
+        msg.attach(part)
     msg["Subject"] = subject
     msg["From"] = gmail_address
     msg["To"] = ", ".join(recipients)
